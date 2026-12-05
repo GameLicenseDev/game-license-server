@@ -1,4 +1,3 @@
-
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "game-license-server",
@@ -8,6 +7,14 @@
     {
       "name": "VERIFY_RATE_LIMITER",
       "namespace_id": "2026120505",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    },
+    {
+      "name": "ADMIN_RATE_LIMITER",
+      "namespace_id": "2026120506",
       "simple": {
         "limit": 30,
         "period": 60
