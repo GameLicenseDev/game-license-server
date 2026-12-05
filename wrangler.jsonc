@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "game-license-server",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-05",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "game-license-db",
+      "database_id": "bbc5477d-8982-4df7-9ec3-efc15d0b329c"
+    }
+  ]
+}
