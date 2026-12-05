@@ -1,8 +1,19 @@
+
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "game-license-server",
   "main": "worker.js",
   "compatibility_date": "2026-12-05",
+  "ratelimits": [
+    {
+      "name": "VERIFY_RATE_LIMITER",
+      "namespace_id": "2026120505",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
