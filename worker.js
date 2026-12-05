@@ -2,6 +2,7 @@ const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Access-Control-Expose-Headers": "Content-Length, Content-Disposition",
 };
 
 function response(data, status = 200) {
@@ -189,6 +190,103 @@ async function readBody(request) {
   } catch {
     return null;
   }
+}
+
+// Validate a license and bind the requesting device before serving the Library.
+async function authorizeLibraryDownload(env, body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { error: response({ ok: false, message: "Invalid request body" }, 400) };
+  }
+
+  const licenseKey = body.licenseKey;
+  const deviceId = body.deviceId;
+
+  if (
+    typeof licenseKey !== "string" ||
+    licenseKey.trim().length < 8 ||
+    licenseKey.trim().length > 255
+  ) {
+    return { error: response({ ok: false, message: "Invalid license key" }, 400) };
+  }
+
+  if (
+    typeof deviceId !== "string" ||
+    !/^[A-Za-z0-9._:-]{16,128}$/.test(deviceId)
+  ) {
+    return { error: response({ ok: false, message: "Invalid device ID" }, 400) };
+  }
+
+  const keyHash = await hashKey(licenseKey.trim().toUpperCase());
+  const license = await env.DB
+    .prepare(
+      `SELECT id, status, expires_at, max_devices
+       FROM licenses
+       WHERE key_hash = ?
+       LIMIT 1`
+    )
+    .bind(keyHash)
+    .first();
+
+  if (!license || license.status !== "active") {
+    return { error: response({ ok: false, message: "License invalid or inactive" }, 403) };
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (license.expires_at !== null && license.expires_at <= now) {
+    return { error: response({ ok: false, message: "License expired" }, 403) };
+  }
+
+  let device = await env.DB
+    .prepare(
+      `SELECT id
+       FROM license_devices
+       WHERE license_id = ? AND device_id = ?
+       LIMIT 1`
+    )
+    .bind(license.id, deviceId)
+    .first();
+
+  if (!device) {
+    const inserted = await env.DB
+      .prepare(
+        `INSERT OR IGNORE INTO license_devices
+         (license_id, device_id, bound_at)
+         SELECT ?, ?, ?
+         WHERE
+           (SELECT COUNT(*)
+            FROM license_devices
+            WHERE license_id = ?) <
+           (SELECT max_devices
+            FROM licenses
+            WHERE id = ?)`
+      )
+      .bind(license.id, deviceId, now, license.id, license.id)
+      .run();
+
+    if (inserted.meta.changes === 0) {
+      device = await env.DB
+        .prepare(
+          `SELECT id
+           FROM license_devices
+           WHERE license_id = ? AND device_id = ?
+           LIMIT 1`
+        )
+        .bind(license.id, deviceId)
+        .first();
+
+      if (!device) {
+        return {
+          error: response({
+            ok: false,
+            message: "Device limit reached",
+            maxDevices: license.max_devices,
+          }, 403),
+        };
+      }
+    }
+  }
+
+  return { ok: true, licenseId: license.id };
 }
 
 const ADMIN_HTML = `<!DOCTYPE html>
@@ -907,6 +1005,61 @@ export default {
     }
 
     try {
+
+      // Download the Library only after validating the license and device.
+      if (path === "/library/download") {
+        const clientIp = request.headers.get("CF-Connecting-IP") || "missing-ip";
+        const { success } = await env.LIBRARY_RATE_LIMITER.limit({ key: clientIp });
+
+        if (!success) {
+          return response({
+            ok: false,
+            message: "Too many Library download attempts. Please try again later.",
+          }, 429);
+        }
+
+        const body = await readBody(request);
+        const authorization = await authorizeLibraryDownload(env, body);
+
+        if (authorization.error) {
+          return authorization.error;
+        }
+
+        if (!env.ASSETS) {
+          return response({
+            ok: false,
+            message: "Library storage is not configured",
+          }, 503);
+        }
+
+        // The file must exist at: public/library/library.zip
+        const asset = await env.ASSETS.fetch(
+          "https://assets.local/library/library.zip"
+        );
+
+        if (!asset.ok) {
+          return response({
+            ok: false,
+            message: "Library file is not available",
+          }, 503);
+        }
+
+        const headers = new Headers(corsHeaders);
+        headers.set("Content-Type", "application/zip");
+        headers.set("Content-Disposition", 'attachment; filename="library.zip"');
+        headers.set("Cache-Control", "private, no-store, max-age=0");
+        headers.set("X-Content-Type-Options", "nosniff");
+
+        const contentLength = asset.headers.get("Content-Length");
+        if (contentLength) {
+          headers.set("Content-Length", contentLength);
+        }
+
+        return new Response(asset.body, {
+          status: 200,
+          headers,
+        });
+      }
 
       // Verify license and bind device
       if (path === "/verify") {
