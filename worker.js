@@ -684,28 +684,28 @@ function renderLicenses() {
 
     const key = item.licenseKey || "Unavailable";
 
-    return `
+    return \`
       <tr>
-        <td>${item.id}</td>
-        <td>${escapeHTML(key)}</td>
-        <td>${escapeHTML(item.keyHash)}</td>
+        <td>\${item.id}</td>
+        <td>\${escapeHTML(key)}</td>
+        <td>\${escapeHTML(item.keyHash)}</td>
         <td>
-          <span class="status ${statusClass}">
-            ${escapeHTML(item.status)}
+          <span class="status \${statusClass}">
+            \${escapeHTML(item.status)}
           </span>
         </td>
-        <td>${escapeHTML(item.remainingTime)}</td>
-        <td>${item.devicesUsed}/${item.maxDevices}</td>
+        <td>\${escapeHTML(item.remainingTime)}</td>
+        <td>\${item.devicesUsed}/\${item.maxDevices}</td>
         <td class="actions">
-          <button onclick="showDetails(${item.id})">Details</button>
-          <button class="warning" onclick="extendLicense(${item.id})">Extend</button>
-          <button class="secondary" onclick="resetDevices(${item.id})">Reset Devices</button>
-          <button class="danger" onclick="deleteByHash(${item.id})">Delete</button>
-          <button class="success" onclick="changeStatus(${item.id}, 'activate')">Activate</button>
-          <button class="secondary" onclick="changeStatus(${item.id}, 'deactivate')">Deactivate</button>
+          <button onclick="showDetails(\${item.id})">Details</button>
+          <button class="warning" onclick="extendLicense(\${item.id})">Extend</button>
+          <button class="secondary" onclick="resetDevices(\${item.id})">Reset Devices</button>
+          <button class="danger" onclick="deleteByHash(\${item.id})">Delete</button>
+          <button class="success" onclick="changeStatus(\${item.id}, 'activate')">Activate</button>
+          <button class="secondary" onclick="changeStatus(\${item.id}, 'deactivate')">Deactivate</button>
         </td>
       </tr>
-    `;
+    \`;
   }).join("");
 }
 
@@ -854,17 +854,17 @@ function showDetails(id) {
     devicesHTML = "<p>No registered devices</p>";
   }
 
-  $("detailsContent").innerHTML = `
-    <p><b>ID:</b> ${item.id}</p>
-    <p><b>License Key:</b> ${escapeHTML(item.licenseKey || "Unavailable")}</p>
-    <p><b>Hash:</b> ${escapeHTML(item.keyHash)}</p>
-    <p><b>Status:</b> ${escapeHTML(item.status)}</p>
-    <p><b>Remaining:</b> ${escapeHTML(item.remainingTime)}</p>
-    <p><b>Maximum Devices:</b> ${item.maxDevices}</p>
-    <p><b>Connected Devices:</b> ${item.devicesUsed}</p>
+  $("detailsContent").innerHTML = \`
+    <p><b>ID:</b> \${item.id}</p>
+    <p><b>License Key:</b> \${escapeHTML(item.licenseKey || "Unavailable")}</p>
+    <p><b>Hash:</b> \${escapeHTML(item.keyHash)}</p>
+    <p><b>Status:</b> \${escapeHTML(item.status)}</p>
+    <p><b>Remaining:</b> \${escapeHTML(item.remainingTime)}</p>
+    <p><b>Maximum Devices:</b> \${item.maxDevices}</p>
+    <p><b>Connected Devices:</b> \${item.devicesUsed}</p>
     <h4>Registered Devices</h4>
-    ${devicesHTML}
-  `;
+    \${devicesHTML}
+  \`;
 
   $("details").classList.remove("hidden");
 }
