@@ -1058,8 +1058,18 @@ export default {
         });
       }
 
-      // All admin endpoints require ADMIN_TOKEN
+      // All admin endpoints are rate-limited and require ADMIN_TOKEN
       if (path.startsWith("/admin/")) {
+
+        const clientIp = request.headers.get("CF-Connecting-IP") || "missing-ip";
+        const { success } = await env.ADMIN_RATE_LIMITER.limit({ key: clientIp });
+
+        if (!success) {
+          return response({
+            ok: false,
+            message: "Too many admin requests. Please try again later.",
+          }, 429);
+        }
 
         if (!isAdmin(request, env)) {
           return response({
