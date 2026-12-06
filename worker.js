@@ -1006,7 +1006,7 @@ export default {
 
     try {
 
-      // Download the Library only after validating the license and device.
+      // Download the Library after checking storage and authorizing the device.
       if (path === "/library/download") {
         const clientIp = request.headers.get("CF-Connecting-IP") || "missing-ip";
         const { success } = await env.LIBRARY_RATE_LIMITER.limit({ key: clientIp });
@@ -1018,13 +1018,7 @@ export default {
           }, 429);
         }
 
-        const body = await readBody(request);
-        const authorization = await authorizeLibraryDownload(env, body);
-
-        if (authorization.error) {
-          return authorization.error;
-        }
-
+        // Check storage before binding a device to the license.
         if (!env.ASSETS) {
           return response({
             ok: false,
@@ -1042,6 +1036,13 @@ export default {
             ok: false,
             message: "Library file is not available",
           }, 503);
+        }
+
+        const body = await readBody(request);
+        const authorization = await authorizeLibraryDownload(env, body);
+
+        if (authorization.error) {
+          return authorization.error;
         }
 
         const headers = new Headers(corsHeaders);
