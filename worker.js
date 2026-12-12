@@ -1112,6 +1112,8 @@ export default {
           licenseKey.trim().toUpperCase()
         );
 
+        const now = Math.floor(Date.now() / 1000);
+
         const license = await env.DB
           .prepare(
             `SELECT id, status, expires_at, max_devices, (CASE WHEN expires_at IS NOT NULL THEN expires_at - ? ELSE NULL END) AS remaining_s
@@ -1119,21 +1121,15 @@ export default {
              WHERE key_hash = ?
              LIMIT 1`
           )
-          .bind(now)
+          .bind(now, keyHash)
           .first();
 
         if (!license || license.status !== "active") {
           return response({
-          ok: true,
-          message: "License accepted",
-          maxDevices: license.max_devices,
-          devicesUsed: countResult.total,
-          expiry_ms: license.expires_at === null
-            ? 0
-            : Math.max(0, (license.expires_at - now) * 1000),
-        });
-
-        const now = Math.floor(Date.now() / 1000);
+            ok: false,
+            message: "License invalid or inactive",
+          }, 403);
+        }
 
         if (
           license.expires_at !== null &&
@@ -1213,6 +1209,9 @@ export default {
           message: "License accepted",
           maxDevices: license.max_devices,
           devicesUsed: countResult.total,
+          expiry_ms: license.expires_at === null
+            ? 0
+            : Math.max(0, (license.expires_at - now) * 1000),
         });
       }
 
