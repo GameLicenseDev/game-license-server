@@ -1056,16 +1056,12 @@ export default {
 
         const headers = new Headers(corsHeaders);
         headers.set("Content-Type", "application/zip");
-        headers.set("Content-Disposition", 'attachment; filename="library.zip"');
+        headers.set("Content-Disposition",
+          'attachment; filename="library.zip"');
         headers.set("Cache-Control", "private, no-store, max-age=0");
         headers.set("X-Content-Type-Options", "nosniff");
 
-        const contentLength = asset.headers.get("Content-Length");
-        if (contentLength) {
-          headers.set("Content-Length", contentLength);
-        }
-
-        return new Response(asset.body, {
+        return new Response(libRow.content, {
           status: 200,
           headers,
         });
