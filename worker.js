@@ -1019,10 +1019,19 @@ export default {
         }
 
         // Check storage before binding a device to the license.
-        if (!env.ASSETS) {
+        const libRow = await env.DB
+          .prepare(
+            `SELECT filename, content
+             FROM library_files
+             ORDER BY id DESC
+             LIMIT 1`
+          )
+          .first();
+
+        if (!libRow || !libRow.content) {
           return response({
             ok: false,
-            message: "Library storage is not configured",
+            message: "Library file is not uploaded yet",
           }, 503);
         }
 
