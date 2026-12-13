@@ -1717,6 +1717,50 @@ export default {
           });
         }
 
+// Upload library zip into D1 (body = binary zip)
+        if (path === "/admin/upload-library") {
+          const raw = await request.arrayBuffer();
+
+          if (!raw || raw.byteLength < 100) {
+            return response({
+              ok: false,
+              message: "Body is too small to be a library",
+            }, 400);
+          }
+
+          if (raw.byteLength > 10 * 1024 * 1024) {
+            return response({
+              ok: false,
+              message: "File too large (max 10MB)",
+            }, 413);
+          }
+
+          await env.DB
+            .prepare(
+              `DELETE FROM library_files`
+            )
+            .run();
+
+          await env.DB
+            .prepare(
+              `INSERT INTO library_files
+               (filename, content, uploaded_at)
+               VALUES (?, ?, ?)`
+            )
+            .bind(
+              "library.zip",
+              new Uint8Array(raw),
+              Math.floor(Date.now() / 1000)
+            )
+            .run();
+
+          return response({
+            ok: true,
+            message: "Library uploaded",
+            size: raw.byteLength,
+          });
+        }
+
         return response({
           ok: false,
           message: "Admin endpoint not found",
