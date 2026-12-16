@@ -975,25 +975,6 @@ function closeDetails() {
 </body>
 </html>`;
 
-function d1BlobToBytes(content) {
-  if (content == null) return new Uint8Array(0);
-  if (content instanceof Uint8Array) return content;
-  if (content instanceof ArrayBuffer) return new Uint8Array(content);
-  if (ArrayBuffer.isView(content)) return new Uint8Array(content.buffer, content.byteOffset, content.byteLength);
-  if (Array.isArray(content)) return Uint8Array.from(content, (v) => Number(v) & 0xff);
-  if (typeof content === "string") {
-    try {
-      const bin = atob(content);
-      const u8 = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-      return u8;
-    } catch (_) {
-      return new TextEncoder().encode(content);
-    }
-  }
-  return new Uint8Array(0);
-}
-
 export default {
   async fetch(request, env) {
 
@@ -1054,6 +1035,18 @@ export default {
           }, 503);
         }
 
+        // The file must exist at: public/library/library.zip
+        const asset = await env.ASSETS.fetch(
+          "https://assets.local/library/library.zip"
+        );
+
+        if (!asset.ok) {
+          return response({
+            ok: false,
+            message: "Library file is not available",
+          }, 503);
+        }
+
         const body = await readBody(request);
         const authorization = await authorizeLibraryDownload(env, body);
 
@@ -1068,21 +1061,7 @@ export default {
         headers.set("Cache-Control", "private, no-store, max-age=0");
         headers.set("X-Content-Type-Options", "nosniff");
 
-        const ms1LibBytes = d1BlobToBytes(libRow.content);
-        if (
-          ms1LibBytes.byteLength < 22 ||
-          ms1LibBytes[0] !== 0x50 ||
-          ms1LibBytes[1] !== 0x4b ||
-          ms1LibBytes[2] !== 0x03 ||
-          ms1LibBytes[3] !== 0x04
-        ) {
-          return response({
-            ok: false,
-            message: "Library zip missing or invalid in D1 storage",
-          }, 503);
-        }
-
-        return new Response(ms1LibBytes, {
+        return new Response(libRow.content, {
           status: 200,
           headers,
         });
@@ -1259,62 +1238,6 @@ export default {
             ok: false,
             message: "Unauthorized",
           }, 401);
-        }
-
-        // Binary upload endpoint must be handled BEFORE the JSON body parser
-        // (readBody), because the request body is the raw zip file.
-        if (path === "/admin/upload-library") {
-          const raw = await request.arrayBuffer();
-
-          if (!raw || raw.byteLength < 100) {
-            return response({
-              ok: false,
-              message: "Body is too small to be a library",
-            }, 400);
-          }
-
-          if (raw.byteLength > 10 * 1024 * 1024) {
-            return response({
-              ok: false,
-              message: "File too large (max 10MB)",
-            }, 413);
-          }
-
-          const zipBytes = new Uint8Array(raw);
-          if (
-            zipBytes[0] !== 0x50 ||
-            zipBytes[1] !== 0x4b ||
-            zipBytes[2] !== 0x03 ||
-            zipBytes[3] !== 0x04
-          ) {
-            return response({
-              ok: false,
-              message: "Uploaded body is not a ZIP archive (PK magic expected)",
-            }, 400);
-          }
-
-          await env.DB
-            .prepare(`DELETE FROM library_files`)
-            .run();
-
-          await env.DB
-            .prepare(
-              `INSERT INTO library_files
-               (filename, content, uploaded_at)
-               VALUES (?, ?, ?)`
-            )
-            .bind(
-              "library.zip",
-              zipBytes,
-              Math.floor(Date.now() / 1000)
-            )
-            .run();
-
-          return response({
-            ok: true,
-            message: "Library uploaded",
-            size: raw.byteLength,
-          });
         }
 
         const body = await readBody(request);
@@ -1791,6 +1714,50 @@ export default {
               newStatus === "active"
                 ? "License activated"
                 : "License deactivated",
+          });
+        }
+
+// Upload library zip into D1 (body = binary zip)
+        if (path === "/admin/upload-library") {
+          const raw = await request.arrayBuffer();
+
+          if (!raw || raw.byteLength < 100) {
+            return response({
+              ok: false,
+              message: "Body is too small to be a library",
+            }, 400);
+          }
+
+          if (raw.byteLength > 10 * 1024 * 1024) {
+            return response({
+              ok: false,
+              message: "File too large (max 10MB)",
+            }, 413);
+          }
+
+          await env.DB
+            .prepare(
+              `DELETE FROM library_files`
+            )
+            .run();
+
+          await env.DB
+            .prepare(
+              `INSERT INTO library_files
+               (filename, content, uploaded_at)
+               VALUES (?, ?, ?)`
+            )
+            .bind(
+              "library.zip",
+              new Uint8Array(raw),
+              Math.floor(Date.now() / 1000)
+            )
+            .run();
+
+          return response({
+            ok: true,
+            message: "Library uploaded",
+            size: raw.byteLength,
           });
         }
 
