@@ -43,26 +43,13 @@ function safeEqual(a, b) {
   return result === 0;
 }
 
-function adminToken(env) {
-  const raw = env && env.ADMIN_TOKEN;
-  return typeof raw === "string" ? raw.trim() : "";
-}
-
 function isAdmin(request, env) {
-  const expected = adminToken(env);
-  if (!expected) return false;
+  const auth = request.headers.get("Authorization");
 
-  let supplied = request.headers.get("Authorization") || "";
-  if (supplied.toLowerCase().startsWith("bearer ")) {
-    supplied = supplied.slice(7);
-  }
-  supplied = supplied.trim();
-
-  if (!supplied) {
-    supplied = (request.headers.get("X-Admin-Token") || "").trim();
-  }
-
-  return safeEqual(supplied, expected);
+  return Boolean(
+    env.ADMIN_TOKEN &&
+    safeEqual(auth || "", `Bearer ${env.ADMIN_TOKEN}`)
+  );
 }
 
 // 16 characters: A-Z and 1-9
@@ -1102,21 +1089,6 @@ export default {
       });
     }
 
-    // Unauthenticated health/diagnostics for deployment checks.
-    // Only reports configuration booleans, never secret values.
-    if (path === "/health" && request.method === "GET") {
-      return response({
-        ok: true,
-        worker: "game-license-server",
-        adminConfigured: Boolean(adminToken(env)),
-        dbBound: Boolean(env.DB),
-        assetsBound: Boolean(env.ASSETS),
-        verifyLimiter: Boolean(env.VERIFY_RATE_LIMITER),
-        adminLimiter: Boolean(env.ADMIN_RATE_LIMITER),
-        libraryLimiter: Boolean(env.LIBRARY_RATE_LIMITER),
-      });
-    }
-
     if (request.method !== "POST") {
       return response({
         ok: false,
@@ -1342,9 +1314,7 @@ export default {
         if (!isAdmin(request, env)) {
           return response({
             ok: false,
-            message: adminToken(env)
-              ? "Unauthorized: Authorization header did not match ADMIN_TOKEN"
-              : "Unauthorized: ADMIN_TOKEN secret is not configured on this Worker",
+            message: "Unauthorized",
           }, 401);
         }
 
