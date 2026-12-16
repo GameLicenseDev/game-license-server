@@ -975,6 +975,98 @@ function closeDetails() {
 </body>
 </html>`;
 
+function d1BlobToBytes(content) {
+  if (content == null) return new Uint8Array(0);
+  if (content instanceof Uint8Array) return content;
+  if (content instanceof ArrayBuffer) return new Uint8Array(content);
+  if (ArrayBuffer.isView(content)) return new Uint8Array(content.buffer, content.byteOffset, content.byteLength);
+  if (Array.isArray(content)) return Uint8Array.from(content, (v) => Number(v) & 0xff);
+  if (typeof content === "string") {
+    try {
+      const bin = atob(content);
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      return u8;
+    } catch (_) {
+      return new TextEncoder().encode(content);
+    }
+  }
+  return new Uint8Array(0);
+}
+
+// D1 returns BLOB columns as plain number arrays in some runtimes and as
+// ArrayBuffer/typed arrays in others. Reading hex(content) in SQL avoids all
+// of that marshalling ambiguity and gives us a stable hex string to decode.
+function hexToBytes(hex) {
+  if (typeof hex !== "string") return new Uint8Array(0);
+  const clean = hex.trim();
+  if (clean.length < 2 || (clean.length % 2) !== 0) return new Uint8Array(0);
+  if (!/^[0-9a-fA-F]+$/.test(clean)) return new Uint8Array(0);
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.substring(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function isValidZipBytes(bytes) {
+  return bytes instanceof Uint8Array &&
+    bytes.byteLength >= 22 &&
+    bytes[0] === 0x50 && bytes[1] === 0x4b &&
+    bytes[2] === 0x03 && bytes[3] === 0x04;
+}
+
+async function readLibraryFromD1(env) {
+  try {
+    if (!env.DB) return null;
+    const row = await env.DB
+      .prepare(
+        `SELECT filename, length(content) AS size, hex(content) AS content_hex
+         FROM library_files
+         ORDER BY id DESC
+         LIMIT 1`
+      )
+      .first();
+
+    if (!row || typeof row.content_hex !== "string" || row.content_hex.length < 44) {
+      return null;
+    }
+
+    const bytes = hexToBytes(row.content_hex);
+    if (!isValidZipBytes(bytes)) return null;
+
+    return { bytes, source: "d1", size: bytes.byteLength };
+  } catch (error) {
+    console.error("D1 library read failed:", error);
+    return null;
+  }
+}
+
+async function readLibraryFromAssets(env) {
+  try {
+    if (!env.ASSETS) return null;
+    const asset = await env.ASSETS.fetch(
+      "https://assets.local/library/library.zip"
+    );
+    if (!asset.ok) return null;
+    const raw = await asset.arrayBuffer();
+    const bytes = new Uint8Array(raw);
+    if (!isValidZipBytes(bytes)) return null;
+    return { bytes, source: "assets", size: bytes.byteLength };
+  } catch (error) {
+    console.error("ASSETS library read failed:", error);
+    return null;
+  }
+}
+
+async function loadLibraryBytes(env) {
+  const fromD1 = await readLibraryFromD1(env);
+  if (fromD1) return fromD1;
+  const fromAssets = await readLibraryFromAssets(env);
+  if (fromAssets) return fromAssets;
+  return null;
+}
+
 export default {
   async fetch(request, env) {
 
@@ -1018,32 +1110,16 @@ export default {
           }, 429);
         }
 
-        // Check storage before binding a device to the license.
-        const libRow = await env.DB
-          .prepare(
-            `SELECT filename, content
-             FROM library_files
-             ORDER BY id DESC
-             LIMIT 1`
-          )
-          .first();
+        // Load and validate the ZIP before binding a device to the license.
+        // The SQL query reads hex(content) so this works whether the runtime
+        // returns D1 BLOBs as number[], ArrayBuffer or Uint8Array. If D1 does
+        // not contain a valid ZIP, fall back to the deployed asset file.
+        const library = await loadLibraryBytes(env);
 
-        if (!libRow || !libRow.content) {
+        if (!library) {
           return response({
             ok: false,
-            message: "Library file is not uploaded yet",
-          }, 503);
-        }
-
-        // The file must exist at: public/library/library.zip
-        const asset = await env.ASSETS.fetch(
-          "https://assets.local/library/library.zip"
-        );
-
-        if (!asset.ok) {
-          return response({
-            ok: false,
-            message: "Library file is not available",
+            message: "Library zip is missing or invalid in D1 and ASSETS",
           }, 503);
         }
 
@@ -1060,8 +1136,10 @@ export default {
           'attachment; filename="library.zip"');
         headers.set("Cache-Control", "private, no-store, max-age=0");
         headers.set("X-Content-Type-Options", "nosniff");
+        headers.set("Content-Length", String(library.bytes.byteLength));
+        headers.set("X-Library-Source", library.source);
 
-        return new Response(libRow.content, {
+        return new Response(library.bytes, {
           status: 200,
           headers,
         });
@@ -1238,6 +1316,147 @@ export default {
             ok: false,
             message: "Unauthorized",
           }, 401);
+        }
+
+        // Diagnostic endpoint: check what the server actually stores/serves.
+        if (path === "/admin/library-status") {
+          const status = { d1: null, assets: null };
+
+          try {
+            const row = await env.DB
+              .prepare(
+                `SELECT filename, length(content) AS size,
+                        substr(hex(content), 1, 8) AS prefix
+                 FROM library_files
+                 ORDER BY id DESC
+                 LIMIT 1`
+              )
+              .first();
+            status.d1 = row || null;
+          } catch (error) {
+            status.d1 = { error: String(error) };
+          }
+
+          try {
+            if (env.ASSETS) {
+              const asset = await env.ASSETS.fetch(
+                "https://assets.local/library/library.zip"
+              );
+              const raw = await asset.arrayBuffer();
+              const bytes = new Uint8Array(raw);
+              status.assets = {
+                ok: asset.ok,
+                size: bytes.byteLength,
+                prefix: Array.from(bytes.slice(0, 4))
+                  .map((b) => b.toString(16).padStart(2, "0"))
+                  .join(""),
+                validZip: isValidZipBytes(bytes),
+              };
+            }
+          } catch (error) {
+            status.assets = { error: String(error) };
+          }
+
+          return response({ ok: true, status });
+        }
+
+        // Binary upload endpoint must be handled BEFORE the JSON body parser
+        // (readBody), because the request body is the raw zip file.
+        if (path === "/admin/upload-library") {
+          const raw = await request.arrayBuffer();
+
+          if (!raw || raw.byteLength < 100) {
+            return response({
+              ok: false,
+              message: "Body is too small to be a library",
+            }, 400);
+          }
+
+          if (raw.byteLength > 10 * 1024 * 1024) {
+            return response({
+              ok: false,
+              message: "File too large (max 10MB)",
+            }, 413);
+          }
+
+          const zipBytes = new Uint8Array(raw);
+          if (
+            zipBytes[0] !== 0x50 ||
+            zipBytes[1] !== 0x4b ||
+            zipBytes[2] !== 0x03 ||
+            zipBytes[3] !== 0x04
+          ) {
+            return response({
+              ok: false,
+              message: "Uploaded body is not a ZIP archive (PK magic expected)",
+            }, 400);
+          }
+
+          const uploadedAt = Math.floor(Date.now() / 1000);
+
+          async function storeAndVerify(value) {
+            await env.DB
+              .prepare(`DELETE FROM library_files`)
+              .run();
+
+            await env.DB
+              .prepare(
+                `INSERT INTO library_files
+                 (filename, content, uploaded_at)
+                 VALUES (?, ?, ?)`
+              )
+              .bind(
+                "library.zip",
+                value,
+                uploadedAt
+              )
+              .run();
+
+            const stored = await env.DB
+              .prepare(
+                `SELECT length(content) AS size, hex(content) AS content_hex
+                 FROM library_files
+                 ORDER BY id DESC
+                 LIMIT 1`
+              )
+              .first();
+
+            if (!stored || typeof stored.content_hex !== "string") {
+              return { ok: false, size: 0 };
+            }
+
+            const bytes = hexToBytes(stored.content_hex);
+            if (!isValidZipBytes(bytes) || bytes.byteLength !== zipBytes.byteLength) {
+              return { ok: false, size: bytes.byteLength };
+            }
+
+            return { ok: true, size: bytes.byteLength };
+          }
+
+          let stored = await storeAndVerify(zipBytes);
+          if (!stored.ok) {
+            // Some runtimes mishandle typed-array binds; retry with ArrayBuffer.
+            stored = await storeAndVerify(raw);
+          }
+
+          if (!stored.ok) {
+            try {
+              await env.DB.prepare(`DELETE FROM library_files`).run();
+            } catch (_) {}
+            return response({
+              ok: false,
+              message: "Library upload stored incorrectly in D1",
+              storedSize: stored.size,
+              expectedSize: raw.byteLength,
+            }, 500);
+          }
+
+          return response({
+            ok: true,
+            message: "Library uploaded",
+            size: raw.byteLength,
+            storedSize: stored.size,
+          });
         }
 
         const body = await readBody(request);
@@ -1714,50 +1933,6 @@ export default {
               newStatus === "active"
                 ? "License activated"
                 : "License deactivated",
-          });
-        }
-
-// Upload library zip into D1 (body = binary zip)
-        if (path === "/admin/upload-library") {
-          const raw = await request.arrayBuffer();
-
-          if (!raw || raw.byteLength < 100) {
-            return response({
-              ok: false,
-              message: "Body is too small to be a library",
-            }, 400);
-          }
-
-          if (raw.byteLength > 10 * 1024 * 1024) {
-            return response({
-              ok: false,
-              message: "File too large (max 10MB)",
-            }, 413);
-          }
-
-          await env.DB
-            .prepare(
-              `DELETE FROM library_files`
-            )
-            .run();
-
-          await env.DB
-            .prepare(
-              `INSERT INTO library_files
-               (filename, content, uploaded_at)
-               VALUES (?, ?, ?)`
-            )
-            .bind(
-              "library.zip",
-              new Uint8Array(raw),
-              Math.floor(Date.now() / 1000)
-            )
-            .run();
-
-          return response({
-            ok: true,
-            message: "Library uploaded",
-            size: raw.byteLength,
           });
         }
 
