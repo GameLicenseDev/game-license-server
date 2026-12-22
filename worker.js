@@ -163,15 +163,12 @@ function formatRemaining(expiresAt, now) {
 
   if (remaining <= 0) return "Expired";
 
-  if (remaining >= 86400) {
-    return Math.floor(remaining / 86400) + "Days";
-  }
+  const totalMinutes = Math.ceil(remaining / 60);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
 
-  if (remaining >= 3600) {
-    return Math.floor(remaining / 3600) + "Hours";
-  }
-
-  return Math.ceil(remaining / 60) + "Minutes";
+  return days + "Days and " + hours + "Hourse and " + minutes + "Minutes";
 }
 
 function formatDuration(duration, unit) {
@@ -1293,7 +1290,7 @@ export default {
           maxDevices: license.max_devices,
           devicesUsed: countResult.total,
           expiry_ms: license.expires_at === null
-            ? 0
+            ? 3650 * 86400 * 1000
             : Math.max(0, (license.expires_at - now) * 1000),
         });
       }
