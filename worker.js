@@ -163,13 +163,13 @@ function formatRemaining(expiresAt, now) {
 
   if (remaining <= 0) return "Expired";
 
-  const totalSeconds = Math.ceil(remaining / 1000);
+  const totalSeconds = Math.ceil(remaining);
   const days = Math.floor(totalSeconds / 86400);
   const hours = Math.floor((totalSeconds % 86400) / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
 
-  return days + "Days and " + hours + "Hours and " + minutes + "Minutes and " + seconds + "Seconds";
+  return days + " Days and " + hours + " Hours and " + minutes + " Minutes and " + seconds + " Seconds";
 }
 
 function formatDuration(duration, unit) {
